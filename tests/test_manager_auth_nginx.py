@@ -296,6 +296,8 @@ class ManagerAuthNginxTests(unittest.TestCase):
             )
             root_location = config.split("    location / {", 1)[1]
             self.assertNotIn("auth_basic_user_file", root_location)
+            self.assertIn("client_max_body_size 20M;", config)
+            self.assertIn("location ~ ^/instances/[^/]+/files$ {\n            client_max_body_size 101M;", root_location)
 
     def test_nginx_validation_failure_restores_instance_config(self):
         with TemporaryDirectory() as temp_dir:

@@ -1035,6 +1035,13 @@ location ^~ {path} {{
     proxy_buffering off;
     proxy_read_timeout 86400;
     access_log off;
+
+    location = {path}api/session/uploadFileBinary {{
+        client_max_body_size 100M;
+        set $harness_backend http://{target}:3081;
+        rewrite ^{path}(.*)$ /$1 break;
+        proxy_pass $harness_backend;
+    }}
 }}
 """
         conf.write_text(text, encoding="utf-8")

@@ -134,6 +134,7 @@ class HarnessTests(unittest.TestCase):
                 self.assertEqual(adapter.configure_ingress(instance)[0], 0)
             text = adapter.ingress_conf(instance).read_text()
             self.assertIn("location ^~ /alice/", text)
+            self.assertIn("location = /alice/api/session/uploadFileBinary {\n        client_max_body_size 100M;", text)
             self.assertIn("rewrite ^/alice/(.*)$ /$1 break", text)
             self.assertIn("http://deepseek-harness_alice-ingress:3081", text)
             self.assertIn("proxy_set_header Host $http_host", text)

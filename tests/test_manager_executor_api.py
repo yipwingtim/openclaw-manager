@@ -262,6 +262,14 @@ class ManagerExecutorApiTests(unittest.TestCase):
 
             self.assertEqual(status, 201)
             self.assertEqual((root / "uploads" / "notes.md").read_bytes(), b"notes")
+            for limit, expected in ((4, 413), (5, 201)):
+                Upload.filename = f"notes-{limit}.md"
+                with patch.object(self.api, "MAX_UPLOAD_BYTES", limit), patch.object(
+                    self.api, "runtime_instance", return_value=(instance, None)
+                ):
+                    _, status = self.api.upload_file("instance-1")
+                self.assertEqual(status, expected)
+                self.assertEqual((root / "uploads" / Upload.filename).exists(), expected == 201)
 
     def test_upload_write_failure_removes_new_file(self):
         with tempfile.TemporaryDirectory() as directory:

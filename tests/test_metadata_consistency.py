@@ -71,6 +71,11 @@ class MetadataConsistencyTests(unittest.TestCase):
                 conf.write_text("location ^~ /alice/ { set $backend http://deepseek-harness_alice-ingress:3081; }")
                 reporter = Reporter()
                 check_global({}, {}, {"alice": row}, [], reporter)
+                self.assertIn("harness_upload_limit_pending", {issue.code for issue in reporter.issues})
+                with conf.open("a") as out:
+                    out.write("location = /alice/api/session/uploadFileBinary { client_max_body_size 100M; }")
+                reporter = Reporter()
+                check_global({}, {}, {"alice": row}, [], reporter)
                 self.assertFalse(any(issue.code.startswith("harness_") for issue in reporter.issues))
 
                 (root / ".managed-defaults").touch()

@@ -904,6 +904,8 @@ def check_global(users_dirs, users_csv, db_instances, recycle_dirs, reporter):
                 if (f"location ^~ {expected_path}" not in text
                         or f"http://{runtime}-ingress:3081" not in text):
                     reporter.error("harness_ingress_missing", f"{user_id}: Harness path ingress missing or mismatched")
+                elif f"location = {expected_path}api/session/uploadFileBinary" not in text or "client_max_body_size 100M;" not in text:
+                    reporter.warn("harness_upload_limit_pending", f"{user_id}: start or restart Harness to refresh its upload limit")
             continue
         if legacy_user_id is None:
             data_path = row.get("data_path")

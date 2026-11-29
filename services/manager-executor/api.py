@@ -15,9 +15,8 @@ from product_capabilities import product_supports
 
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = int(
-    os.environ.get("MANAGER_UPLOAD_MAX_BYTES", str(50 * 1024 * 1024))
-)
+MAX_UPLOAD_BYTES = int(os.environ.get("MANAGER_UPLOAD_MAX_BYTES", str(100 * 1024 * 1024)))
+app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES + 1024 * 1024  # Multipart envelope.
 CONTROL = ControlClient()
 TOKENS = {
     "user": os.environ.get("MANAGER_CONTROL_USER_WEB_TOKEN", "").strip(),
@@ -99,6 +98,8 @@ def _atomic_upload(upload, target):
         with os.fdopen(fd, "wb") as output:
             fd = None
             upload.save(output)
+            if output.tell() > MAX_UPLOAD_BYTES:
+                raise OverflowError("file exceeds upload limit")
         return True
     except Exception:
         if fd is not None:
@@ -191,7 +192,7 @@ def snapshot(instance_public_id):
             "download_extensions": ", ".join(sorted(DOWNLOAD_EXTENSIONS)),
             "protected_filenames": ", ".join(sorted(PROTECTED_FILENAMES)),
             "upload_dir": "uploads",
-            "max_upload_bytes": app.config["MAX_CONTENT_LENGTH"],
+            "max_upload_bytes": MAX_UPLOAD_BYTES,
         }
     )
 
@@ -318,6 +319,8 @@ def upload_file(instance_public_id):
         return jsonify({"error": "upload directory not found"}), 409
     try:
         _atomic_upload(upload, target)
+    except OverflowError:
+        return jsonify({"error": "file exceeds upload limit"}), 413
     except FileExistsError:
         return jsonify({"error": "file already exists"}), 409
     except (OSError, RuntimeError, ValueError):

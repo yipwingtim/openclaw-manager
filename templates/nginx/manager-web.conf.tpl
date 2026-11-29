@@ -74,6 +74,12 @@ server {
         proxy_set_header X-Remote-User $remote_user;
 {{MANAGER_INTERNAL_TOKEN_HEADER}}
 
+        # Allow the file plus multipart form fields on the user upload endpoint.
+        location ~ ^/instances/[^/]+/files$ {
+            client_max_body_size 101M;
+            proxy_pass http://manager_user_web_backend;
+        }
+
         proxy_read_timeout 300;
         proxy_send_timeout 300;
     }

@@ -112,3 +112,16 @@ The image explicitly copies the launcher and gateway scripts with mode 0644 so
 UID 1000 and UID 65534 can read them regardless of build-context permissions.
 If an existing image reports EACCES for either /opt/harness-*.mjs script, rebuild
 the image from this Dockerfile, then start the instance again.
+
+
+## File upload limits on port 30015
+
+The Harness chat binary file endpoint accepts up to 100 MiB per request, including
+PDF attachments. The user portal file endpoint allows a 101 MiB multipart body
+for a 100 MiB file. The executor API enforces the file limit; an explicit
+`MANAGER_UPLOAD_MAX_BYTES` can impose a lower limit. The portal continues to
+require the product's file upload capability.
+
+Deploy manager-executor and manager-executor-api and apply the updated Manager
+Nginx template through the normal service deployment. Start or restart existing
+Harness instances to regenerate their per-instance ingress files.

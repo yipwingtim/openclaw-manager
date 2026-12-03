@@ -895,6 +895,8 @@ def check_global(users_dirs, users_csv, db_instances, recycle_dirs, reporter):
                 if any(row.get(field) != url for field in ("access_url", "admin_url")):
                     reporter.error("harness_endpoint_unexpected", f"{user_id}: invalid Harness HTTPS endpoint")
                 if row["status"] != "deleted":
+                    if (root / ".port-migration.json").is_file() and not (root / "node-home").is_dir():
+                        reporter.error("harness_home_missing", f"{user_id}: migrated Harness home missing")
                     ingress = root / "https.conf"
                     runtime = row.get("runtime_identifier") or row.get("container_name")
                     text = read_text(ingress) if ingress.is_file() else ""

@@ -1518,8 +1518,9 @@ class ManagerControlApiTests(unittest.TestCase):
         ):
             result["port"] = 12345
             self.assertEqual(response_parts(self.control.update_execution_job("create-harness"))[1], 400)
-            result["port"] = None
-            self.assertEqual(response_parts(self.control.update_execution_job("create-harness"))[1], 200)
+            result["access_url"] = result["admin_url"] = "https://manager.test:12345/"
+            with patch.dict("os.environ", {"PUBLIC_HOST": "manager.test"}):
+                self.assertEqual(response_parts(self.control.update_execution_job("create-harness"))[1], 200)
         instance = store.get_instance_by_public_id(public_id, db_file=self.db_file)
         self.assertEqual((instance["owner_user_id"], instance["status"]), (self.user["id"], "active"))
 

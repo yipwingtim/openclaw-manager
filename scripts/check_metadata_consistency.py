@@ -890,6 +890,17 @@ def check_global(users_dirs, users_csv, db_instances, recycle_dirs, reporter):
                 tokens = Path(os.environ.get("MODEL_PROXY_TOKEN_DIR") or OPENCLAW_PUBLIC_DIR / "model-proxy-tokens")
                 if not all((tokens / (str(legacy_user_id or "") + ext)).is_file() for ext in (".token", ".models")):
                     reporter.error("harness_proxy_missing", f"{user_id}: managed Harness proxy files missing")
+            if row.get("port") and row.get("status") in {"active", "stopped", "deleted"}:
+                url = "https://{}:{}/".format(os.environ.get("PUBLIC_HOST", ""), row["port"])
+                if any(row.get(field) != url for field in ("access_url", "admin_url")):
+                    reporter.error("harness_endpoint_unexpected", f"{user_id}: invalid Harness HTTPS endpoint")
+                if row["status"] != "deleted":
+                    ingress = root / "https.conf"
+                    runtime = row.get("runtime_identifier") or row.get("container_name")
+                    text = read_text(ingress) if ingress.is_file() else ""
+                    if f"http://{runtime}-ingress:3081" not in text or "listen 443 ssl;" not in text:
+                        reporter.error("harness_ingress_missing", f"{user_id}: dedicated HTTPS ingress missing")
+                continue
             expected_path = "/" + str(row.get("legacy_user_id") or "") + "/"
             if row.get("status") == "active" and not row.get("access_url"):
                 reporter.warn("harness_access_pending", f"{user_id}: start or restart Harness to prepare its access path")

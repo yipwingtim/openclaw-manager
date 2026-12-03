@@ -83,6 +83,24 @@ class MetadataConsistencyTests(unittest.TestCase):
                 check_global({}, {}, {"alice": row}, [], reporter)
                 self.assertIn("harness_proxy_missing", {issue.code for issue in reporter.issues})
 
+    def test_dedicated_harness_requires_matching_https_endpoint_and_gateway(self):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"PUBLIC_HOST": "manager.test"}):
+            root = Path(tmp) / "instances/deepseek-harness/i"
+            for name in ("state", "workspace"):
+                (root / name).mkdir(parents=True)
+            url = "https://manager.test:41234/"
+            row = dict(product="deepseek-harness", public_id="i", legacy_user_id="alice",
+                       status="active", data_path=str(root), port=41234, access_url=url,
+                       admin_url=url, runtime_identifier="deepseek-harness_alice")
+            with patch.dict(check_global.__globals__, {"OPENCLAW_PUBLIC_DIR": Path(tmp)}):
+                reporter = Reporter()
+                check_global({}, {}, {"alice": row}, [], reporter)
+                self.assertIn("harness_ingress_missing", {issue.code for issue in reporter.issues})
+                (root / "https.conf").write_text("listen 443 ssl; set $gateway http://deepseek-harness_alice-ingress:3081;")
+                reporter = Reporter()
+                check_global({}, {}, {"alice": row}, [], reporter)
+                self.assertFalse(any(issue.code.startswith("harness_") for issue in reporter.issues))
+
     def test_active_harness_without_path_reports_pending_lifecycle_setup(self):
         row = dict(product="deepseek-harness", legacy_user_id="alice", public_id="i",
                    status="active", data_path="/missing", access_url=None)

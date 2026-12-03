@@ -27,7 +27,7 @@ class HarnessTests(unittest.TestCase):
             adapter = DeepSeekHarnessDockerAdapter(tmp, tmp, tmp, tmp, "nginx")
             root = Path(tmp) / "instance"
             instance = {"public_id": "11111111-1111-4111-8111-111111111111", "legacy_user_id": "alice", "runtime_identifier": "deepseek-harness_alice", "data_path": str(root)}
-            with patch("instance_adapters.os.chown"), patch.object(
+            with patch.object(adapter, "_allocate_port", return_value=41234), patch("instance_adapters.os.chown"), patch.object(
                 adapter, "run_command", return_value=(0, "")
             ) as run, patch.object(adapter, "configure_ingress", return_value=(0, "")):
                 self.assertEqual(adapter.create(instance, False)[0], 0)
@@ -43,6 +43,21 @@ class HarnessTests(unittest.TestCase):
                 self.assertEqual(adapter.create(instance, False, version="latest")[0], 1)
             with patch.object(OpenClawDockerAdapter, "logs", return_value="/?token=secret"):
                 self.assertNotIn("secret", adapter.logs(instance))
+
+    def test_dedicated_listener_publishes_only_tls_and_preserves_root_routes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = DeepSeekHarnessDockerAdapter(tmp, tmp, tmp, tmp, "nginx")
+            instance = dict(port=41234, data_path=tmp, public_id="11111111-1111-4111-8111-111111111111",
+                            runtime_identifier="deepseek-harness_alice")
+            with patch.object(adapter, "run_command", side_effect=[(1, "No such object"), (0, "created"), (0, "valid")]) as run:
+                self.assertEqual(adapter._dedicated_ingress(instance)[0], 0)
+            args = run.call_args_list[1].args[0]
+            self.assertEqual(args[args.index("-p") + 1], "41234:443")
+            conf = (Path(tmp) / "https.conf").read_text()
+            self.assertIn("http://deepseek-harness_alice-ingress:3081", conf)
+            self.assertNotIn("rewrite", conf)
+            self.assertIn("client_max_body_size 100M", conf)
+            self.assertEqual(adapter.access_url(instance), "https://manager.example.test:41234/")
 
     def test_cleanup_preserves_data_and_tolerates_missing_container(self):
         with tempfile.TemporaryDirectory() as tmp:

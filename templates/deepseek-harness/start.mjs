@@ -5,7 +5,7 @@ import { writeFileSync, renameSync, unlinkSync } from 'node:fs';
 const authority = process.env.HARNESS_AUTHORITY;
 const mount = process.env.HARNESS_MOUNT;
 if (!/^[A-Za-z0-9.:-]+$/.test(authority || '')
-    || !/^\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\/$/.test(mount || '')) {
+    || mount !== '/' && !/^\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\/$/.test(mount || '')) {
   throw new Error('Invalid Harness public URL');
 }
 const address = Object.values(networkInterfaces()).flat()

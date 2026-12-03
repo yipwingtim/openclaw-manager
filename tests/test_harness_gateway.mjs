@@ -12,7 +12,7 @@ test('gateway checks owner and origin for HTTP and upgrades and hides credential
 const http = require('node:http');
 const server = http.createServer((req, res) => {
   if (req.url.includes('?token=')) {
-    if (req.headers.host !== 'manager.test:30015') return res.writeHead(400).end();
+    if (req.headers.host !== 'manager.test:41234') return res.writeHead(400).end();
     res.writeHead(303, {'set-cookie':'dsh-auth-test=signed; Path=/'}).end();
     return;
   }
@@ -42,13 +42,13 @@ globalThis.fetch = async (url, options) => {
   const child = spawn(process.execPath, ['--import', join(directory, 'auth.mjs'),
     resolve('templates/deepseek-harness/gateway.mjs')], {
     env: { ...process.env, PATH: directory + ':' + process.env.PATH,
-      HARNESS_AUTHORITY: 'manager.test:30015', HARNESS_MOUNT: '/alice/',
+      HARNESS_AUTHORITY: 'manager.test:41234', HARNESS_MOUNT: '/',
       HARNESS_BACKEND: 'http://127.0.0.1:3080', HARNESS_TOKEN_FILE: join(directory, 'token'),
       HARNESS_INSTANCE_ID: '11111111-1111-4111-8111-111111111111' },
   });
   child.stdout.on('data', chunk => { output += chunk; });
   child.stderr.on('data', chunk => { output += chunk; });
-  function request({ cookie = '', origin, method = 'GET', upgrade = false, host = 'manager.test:30015' } = {}) {
+  function request({ cookie = '', origin, method = 'GET', upgrade = false, host = 'manager.test:41234' } = {}) {
     return new Promise((resolveResult, reject) => {
       const headers = { host, cookie, authorization: 'must-not-forward',
         'x-openclaw-internal-token': 'must-not-forward' };
@@ -70,7 +70,9 @@ globalThis.fetch = async (url, options) => {
       try { if ((await request({ cookie: 'openclaw_manager_session=owner' })).status === 200) break; } catch {}
       await new Promise(resolveWait => setTimeout(resolveWait, 50));
     }
-    assert.equal((await request()).status, 302);
+    const anonymous = await request();
+    assert.equal(anonymous.status, 302);
+    assert.equal(anonymous.headers.location, 'https://manager.test:30015/login?instance=11111111-1111-4111-8111-111111111111');
     assert.equal((await request({ cookie: 'openclaw_manager_session=stranger' })).status, 403);
     const owner = 'openclaw_manager_session=owner; dsh-auth-evil=bad';
     const response = await request({ cookie: owner });
@@ -80,10 +82,10 @@ globalThis.fetch = async (url, options) => {
     assert.equal((await request({ cookie: owner, host: 'evil.test' })).status, 403);
     assert.equal((await request({ cookie: owner, origin: 'https://evil.test' })).status, 403);
     assert.equal((await request({ cookie: owner, method: 'POST' })).status, 403);
-    assert.equal((await request({ cookie: owner, method: 'POST', origin: 'https://manager.test:30015' })).status, 200);
+    assert.equal((await request({ cookie: owner, method: 'POST', origin: 'https://manager.test:41234' })).status, 200);
     assert.equal((await request({ cookie: owner, upgrade: true })).status, 403);
-    assert.equal((await request({ cookie: owner, upgrade: true, origin: 'https://manager.test:30015' })).status, 101);
-    assert.equal((await request({ upgrade: true, origin: 'https://manager.test:30015' })).status, 401);
+    assert.equal((await request({ cookie: owner, upgrade: true, origin: 'https://manager.test:41234' })).status, 101);
+    assert.equal((await request({ upgrade: true, origin: 'https://manager.test:41234' })).status, 401);
     assert.ok(!output.includes('private-launch-token'));
   } finally {
     const exited = new Promise(resolveExit => child.once('exit', resolveExit));

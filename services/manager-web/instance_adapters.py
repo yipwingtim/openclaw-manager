@@ -965,6 +965,12 @@ class DeepSeekHarnessDockerAdapter(OpenClawDockerAdapter):
     def _launch_containers(self, instance, root, auth, target, network):
         url = urllib.parse.urlsplit(self.access_url(instance))
         image = f"openclaw-manager/deepseek-harness:{self.VERSION}"
+        home = root / "node-home"
+        home_mount = []
+        if home.is_symlink() or ((home.exists() or (root / ".port-migration.json").exists()) and not home.is_dir()):
+            return 1, "invalid Harness node-home directory"
+        if home.is_dir():
+            home_mount = ["--mount", f"type=bind,src={home},dst=/home/node"]
         common = ["--network", network, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                   "--restart", "unless-stopped", "--env", "HARNESS_AUTHORITY=" + url.netloc,
                   "--env", "HARNESS_MOUNT=" + url.path]
@@ -973,7 +979,7 @@ class DeepSeekHarnessDockerAdapter(OpenClawDockerAdapter):
             *common, "--user", "1000:1000",
             "--mount", f"type=bind,src={root / 'state'},dst=/state",
             "--mount", f"type=bind,src={root / 'workspace'},dst=/workspace",
-            "--mount", f"type=bind,src={auth},dst=/run/harness-auth", image,
+            "--mount", f"type=bind,src={auth},dst=/run/harness-auth", *home_mount, image,
         ])
         if code:
             return code, output

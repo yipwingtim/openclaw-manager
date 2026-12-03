@@ -127,3 +127,31 @@ require the product's file upload capability.
 Deploy manager-executor and manager-executor-api and apply the updated Manager
 Nginx template through the normal service deployment. Start or restart existing
 Harness instances to regenerate their per-instance ingress files.
+
+## Move one existing path instance to a dedicated HTTPS port
+
+Run the administrator command inside manager-executor with the repository mounted
+at /opt/openclaw-manager. Supply the existing instance UUID. The default is a
+read-only preflight of the metadata, live containers, mounts and local images.
+
+```sh
+docker exec openclaw-manager-executor python /opt/openclaw-manager/scripts/migrate_harness_port.py INSTANCE_UUID
+```
+
+Schedule downtime and keep a separate backup of the instance data. Allow disk space
+for another copy of /home/node. Append `--apply` to stop the two path containers,
+copy their application's current home (including Git credentials and dotfiles),
+and start replacements with the original UUID, state, workspace and model configuration.
+The executor serializes job claims during the cutover; other running instances continue serving.
+The original containers remain stopped under the suffix -path-backup. The new
+home is mounted from node-home inside the instance data directory on subsequent launches.
+
+Open the instance from the management page with the owner's UIS session and check
+the new HTTPS origin, an existing conversation, and Git Graph in an existing repo.
+Ensure the assigned port is reachable from the user's network. Keep the stopped
+containers until acceptance. If cutover fails, the command attempts to restore
+the original containers and route. After an interruption or a failed acceptance
+check, use the same command with `--recover` while the originals are retained.
+Recovery restores the original home in the old container and retains the copied
+home under node-home-recovered-* for reconciliation. State and workspace are shared
+across cutover and recovery. Run recovery before further lifecycle changes.

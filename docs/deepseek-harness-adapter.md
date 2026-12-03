@@ -46,15 +46,18 @@ other than an absent container prevents metadata cleanup.
 
 ## User access
 
-The user portal links to `https://PUBLIC_HOST:30015/<instance-id>/`. Harness
-uses the shared Manager HTTPS port and allocates no external instance port. Use the same
-PUBLIC_HOST value as the IP or hostname in the browser URL.
-An instance ID is a single path segment containing letters, digits, underscores
-or hyphens. Manager route names are reserved. Each instance keeps a stable path
-when the owner changes.
+New instances open at `https://PUBLIC_HOST:<allocated-port>/`. The adapter uses
+the existing instance port allocator and publishes a per-instance Nginx TLS
+listener on the tenant network. It forwards root-relative plugin pages, assets,
+API calls and WebSockets to the Harness gateway. The raw Harness port stays private.
+Use the same PUBLIC_HOST as the Manager portal so its UIS cookie reaches the
+gateway. Rebuild the pinned Harness image before provisioning and deploy
+manager-control, manager-executor and manager-executor-api together. The
+executor needs the nginx:alpine image and NGINX_CERTS_DIR on the Docker host.
+Permit the configured instance port range from the intended client networks.
 
-The Manager Nginx server includes generated `harness-paths/*.inc` fragments and
-strips the instance prefix before forwarding. The gateway checks the expected
+Existing instances with no allocated port retain their shared-port path during
+the pilot. Start and restart preserve each instance's entry mode. The gateway checks the expected
 Host and Origin, calls the existing instance authorization service for every
 HTTP request and WebSocket handshake, and permits only an active campus-uis
 session belonging to the instance owner. Administrator roles and instance
@@ -70,10 +73,9 @@ Harness cookie internally. Manager credentials and Harness cookies are never
 forwarded to the browser as part of this exchange. The gateway requires
 same-origin Origin headers for writes and upgrades, drops incoming authorization
 and Manager identity headers, and disables response caching. Browser storage is
-still shared between paths on the same origin; path routing does not isolate
-client-side storage.
+isolated by origin for dedicated ports. Legacy paths share one origin.
 
-## Enable existing instances
+## Maintain legacy path instances
 
 Deploy the updated Manager control, executor, executor API, admin web and
 instance-auth-proxy services through `scripts/deploy_services.sh`. This refreshes

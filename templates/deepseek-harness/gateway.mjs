@@ -6,7 +6,7 @@ const publicId = process.env.HARNESS_INSTANCE_ID;
 const mount = process.env.HARNESS_MOUNT;
 if (!authority || !/^[a-zA-Z0-9.:[\]-]+$/.test(authority)
     || !/^[a-f0-9-]{36}$/.test(publicId || '')
-    || !/^\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\/$/.test(mount || '')) {
+    || mount !== '/' && !/^\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\/$/.test(mount || '')) {
   throw new Error('Invalid Harness gateway configuration');
 }
 const backend = new URL(process.env.HARNESS_BACKEND);
@@ -85,7 +85,7 @@ const server = http.createServer(async (req, res) => {
   const status = await authorized(req);
   if (status !== 204) {
     if (status === 401 && req.method === 'GET') {
-      res.writeHead(302, { location: '/login?instance=' + publicId, 'cache-control': 'no-store' }).end();
+      res.writeHead(302, { location: 'https://' + new URL(origin).hostname + ':30015/login?instance=' + publicId, 'cache-control': 'no-store' }).end();
     } else {
       res.writeHead(status, { 'cache-control': 'no-store' }).end();
     }

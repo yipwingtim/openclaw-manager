@@ -2605,6 +2605,13 @@ def update_execution_job(request_id):
             expected.update(version=HARNESS_VERSION, openclaw_token="", auth_mode="session",
                             access_url=harness_access_path(created_instance["legacy_user_id"]),
                             admin_url=harness_access_path(created_instance["legacy_user_id"]))
+            if result["port"] is not None:
+                port = result["port"]
+                host = os.environ.get("PUBLIC_HOST", "").strip()
+                if type(port) is not int or not 1 <= port <= 65535 or port == 30015 or not host:
+                    return jsonify({"error": "invalid Harness HTTPS endpoint"}), 400
+                url = f"https://{host}:{port}/"
+                expected.update(port=port, access_url=url, admin_url=url)
             if result != expected:
                 return jsonify({"error": "invalid private Harness creation result"}), 400
         elif (
@@ -2672,7 +2679,7 @@ def update_execution_job(request_id):
                 "instance.refresh_ingress", "instance.start", "instance.restart",
             }:
                 refreshed = metadata_store.get_instance_by_public_id(job["instance_public_id"], conn=conn)
-                if refreshed["product"] == "deepseek-harness":
+                if refreshed["product"] == "deepseek-harness" and refreshed["port"] is None:
                     path = harness_access_path(refreshed["legacy_user_id"])
                     conn.execute("UPDATE instances SET access_url = ?, admin_url = ? WHERE public_id = ?",
                                  (path, path, refreshed["public_id"]))

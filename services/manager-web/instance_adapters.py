@@ -135,6 +135,19 @@ class OpenClawDockerAdapter:
                 contract.update(product_auth="token", identity_header=None)
         return contract
 
+    def _allocate_port(self):
+        port_file = os.environ.get("PORT_FILE", str(self.public_dir / "ports.txt"))
+        code, output = self.run_command(
+            ["bash", "-lc", 'source "$1"; allocate_port "$2" "$3" "$4"', "bash",
+             str(self.manager_dir / "scripts" / "lib_port_allocator.sh"), port_file,
+             os.environ.get("PORT_START", "40001"), os.environ.get("PORT_END", "49999")],
+            timeout=30,
+        )
+        ports = [line for line in output.splitlines() if line.isdigit()]
+        if code != 0 or len(ports) != 1:
+            raise RuntimeError(output or "instance ingress port allocation failed")
+        return int(ports[0])
+
     def get_runtime_target(self, instance):
         if not isinstance(instance, dict):
             raise TypeError("adapter runtime operations require an instance record")
@@ -825,6 +838,11 @@ class DeepSeekHarnessDockerAdapter(OpenClawDockerAdapter):
         host = os.environ.get("PUBLIC_HOST", "").strip()
         if not re.fullmatch(r"[A-Za-z0-9.-]+", host):
             raise ValueError("PUBLIC_HOST must be a hostname or IPv4 address")
+        port = instance.get("port")
+        if port is not None:
+            if type(port) is not int or not 1 <= port <= 65535 or port == 30015:
+                raise ValueError("invalid Harness HTTPS port")
+            return f"https://{host}:{port}/"
         return "https://" + host + ":30015" + harness_access_path(self.get_legacy_user_id(instance))
 
     def ingress_conf(self, instance):
@@ -885,6 +903,7 @@ class DeepSeekHarnessDockerAdapter(OpenClawDockerAdapter):
         code, _ = self.run_command(["docker", "image", "inspect", image])
         if code:
             return 1, f"Harness image missing: {image}; build templates/deepseek-harness first"
+        instance["port"] = self._allocate_port()
         self.access_url(instance)
         root = self.data_dir(instance)
         root.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -1011,11 +1030,16 @@ class DeepSeekHarnessDockerAdapter(OpenClawDockerAdapter):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", target):
             return 1, "invalid Harness runtime identifier"
         proxy = os.environ.get("MODEL_PROXY_CONTAINER_NAME") or "openclaw-model-proxy"
-        for service, target_network in ((self.nginx_container_name, network), (proxy, network),
+        for service, target_network in ((proxy, network),
                                         (self.gateway_target(instance), "instance-auth-net")):
             code, output = self.run_command(["docker", "network", "connect", target_network, service])
             if code and "already exists" not in output.lower():
                 return code, output
+        if instance.get("port"):
+            return self._dedicated_ingress(instance)
+        code, output = self.run_command(["docker", "network", "connect", network, self.nginx_container_name])
+        if code and "already exists" not in output.lower():
+            return code, output
         path = harness_access_path(self.get_legacy_user_id(instance))
         conf = self.ingress_conf(instance)
         conf.parent.mkdir(parents=True, exist_ok=True)
@@ -1054,6 +1078,55 @@ location ^~ {path} {{
             self.reload_nginx()
         return code, output
 
+    def _dedicated_ingress(self, instance):
+        root = self.data_dir(instance)
+        conf = root / "https.conf"
+        target = self.gateway_target(instance)
+        name = target + "-https"
+        cert = os.environ.get("NGINX_SSL_CERT", "/etc/nginx/certs/fullchain.pem")
+        key = os.environ.get("NGINX_SSL_KEY", "/etc/nginx/certs/privkey.pem")
+        text = f"""server {{
+    listen 443 ssl;
+    ssl_certificate {cert};
+    ssl_certificate_key {key};
+    client_max_body_size 20M;
+    location / {{
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        set $gateway http://{target}:3081;
+        proxy_pass $gateway;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+        proxy_read_timeout 86400;
+        access_log off;
+        location = /api/session/uploadFileBinary {{
+            client_max_body_size 100M;
+            set $gateway http://{target}:3081;
+            proxy_pass $gateway;
+        }}
+    }}
+}}
+"""
+        code, output = self.run_command(["docker", "inspect", "--format", "{{.State.Status}}", name])
+        if code and "no such" not in output.lower():
+            return code, output
+        if code:
+            self._write_private_file(conf, text.encode())
+            certs = os.environ.get("NGINX_CERTS_DIR", "/data/docker/nginx/certs")
+            code, output = self.run_command([
+                "docker", "run", "-d", "--name", name, "--restart", "unless-stopped",
+                "--network", self.tenant_network(instance), "-p", f"{instance['port']}:443",
+                "-v", f"{conf}:/etc/nginx/conf.d/default.conf:ro",
+                "-v", f"{certs}:/etc/nginx/certs:ro", "nginx:alpine",
+            ], timeout=120)
+        else:
+            code, output = self.run_command(["docker", "start", name])
+        if code:
+            return code, output
+        return self.run_command(["docker", "exec", name, "nginx", "-t"])
+
     def upgrade_ingress(self, instance):
         target = self.get_runtime_target(instance)
         backup = target + "-previous"
@@ -1084,9 +1157,10 @@ location ^~ {path} {{
         return code, output or "Harness path ingress enabled"
 
     def status(self, instance):
-        app_status = super().status(instance)
-        gateway = {**instance, "runtime_identifier": self.gateway_target(instance)}
-        return "Up" if app_status == "Up" and super().status(gateway) == "Up" else "STOPPED"
+        for target in self._runtime_containers(instance):
+            if super().status({**instance, "runtime_identifier": target}) != "Up":
+                return "STOPPED"
+        return "Up"
 
     def start(self, instance):
         code, output = self.configure_ingress(instance)
@@ -1097,8 +1171,12 @@ location ^~ {path} {{
             return code, output
         return self.run_command(["docker", "start", self.gateway_target(instance)])
 
+    def _runtime_containers(self, instance):
+        gateway = self.gateway_target(instance)
+        return ([gateway + "-https"] if instance.get("port") else []) + [gateway, self.get_runtime_target(instance)]
+
     def stop(self, instance):
-        for target in (self.gateway_target(instance), self.get_runtime_target(instance)):
+        for target in self._runtime_containers(instance):
             code, output = self.run_command(["docker", "stop", target])
             if code and "no such container" not in output.lower():
                 return code, output
@@ -1112,13 +1190,18 @@ location ^~ {path} {{
         code, output = self.stop(instance)
         if code:
             return code, output
-        for target in (self.gateway_target(instance), self.get_runtime_target(instance)):
+        for target in self._runtime_containers(instance):
             code, output = self.run_command(["docker", "rm", target])
             if code and "no such container" not in output.lower():
                 return code, output
         return self._remove_ingress(instance)
 
     def _remove_ingress(self, instance):
+        if instance.get("port"):
+            unlink_if_exists(self.data_dir(instance) / "https.conf")
+            for path in self._proxy_files(instance):
+                unlink_if_exists(path)
+            return 0, "Harness HTTPS ingress removed"
         conf = self.ingress_conf(instance)
         old = conf.read_bytes() if conf.is_file() else None
         unlink_if_exists(conf)
@@ -1133,7 +1216,7 @@ location ^~ {path} {{
     def cleanup_failed(self, instance):
         if instance.get("status") != "failed":
             return 1, "only failed Harness instances can be cleaned up"
-        for target in (self.gateway_target(instance), self.get_runtime_target(instance)):
+        for target in self._runtime_containers(instance):
             code, output = self.run_command(["docker", "rm", "-f", target], timeout=60)
             if code and "no such container" not in output.lower():
                 return code, output
@@ -1145,7 +1228,7 @@ location ^~ {path} {{
             return code, output
         code, output = self.configure_ingress(instance)
         if code:
-            self.run_command(["docker", "rm", "-f", self.gateway_target(instance), self.get_runtime_target(instance)])
+            self.run_command(["docker", "rm", "-f", *self._runtime_containers(instance)])
         return code, output
 
     def logs(self, instance, tail=120):
@@ -1247,19 +1330,6 @@ while True:
             if legacy.is_file():
                 return legacy
         return canonical
-
-    def _allocate_port(self):
-        port_file = os.environ.get("PORT_FILE", str(self.public_dir / "ports.txt"))
-        code, output = self.run_command(
-            ["bash", "-lc", 'source "$1"; allocate_port "$2" "$3" "$4"', "bash",
-             str(self.manager_dir / "scripts" / "lib_port_allocator.sh"), port_file,
-             os.environ.get("PORT_START", "40001"), os.environ.get("PORT_END", "49999")],
-            timeout=30,
-        )
-        ports = [line for line in output.splitlines() if line.isdigit()]
-        if code != 0 or len(ports) != 1:
-            raise RuntimeError(output or "EvoScientist ingress port allocation failed")
-        return int(ports[0])
 
     def _image_ref(self, digest):
         if not isinstance(digest, str) or not self._SAFE_DIGEST.fullmatch(digest.lower()):

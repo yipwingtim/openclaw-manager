@@ -15,7 +15,7 @@ from instance_adapters import (
     HermesDockerAdapter,
     OpenClawDockerAdapter,
 )
-from product_capabilities import harness_access_path, execution_action_capability
+from product_capabilities import execution_action_capability
 
 
 BASE_URL = os.environ.get(
@@ -259,9 +259,9 @@ def evoscientist_creation_result(instance):
 
 def creation_result(instance):
     if instance["product"] == "deepseek-harness":
-        return dict(port=None, version=DeepSeekHarnessDockerAdapter.VERSION,
-                    access_url=harness_access_path(instance["legacy_user_id"]),
-                    admin_url=harness_access_path(instance["legacy_user_id"]),
+        url = get_adapter("deepseek-harness").access_url(instance)
+        return dict(port=instance["port"], version=DeepSeekHarnessDockerAdapter.VERSION,
+                    access_url=url, admin_url=url,
                     basic_auth_password_ref=None, openclaw_token="", auth_mode="session")
     if instance["product"] == "hermes":
         return hermes_creation_result(instance)

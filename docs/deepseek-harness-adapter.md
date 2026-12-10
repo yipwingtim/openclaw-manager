@@ -155,3 +155,10 @@ check, use the same command with `--recover` while the originals are retained.
 Recovery restores the original home in the old container and retains the copied
 home under node-home-recovered-* for reconciliation. State and workspace are shared
 across cutover and recovery. Run recovery before further lifecycle changes.
+
+Administrators can change the default model of a running Harness instance from
+the instance list with **设置模型**, or through the existing model-provider batch
+operation. Enter the model ID authorized upstream for Model Proxy. A matching
+provider prefix is optional. The job adds the model to the instance allowlist,
+saves it as the default in the web profile and restarts the instance, interrupting
+active turns. Personal providers and credentials remain available.

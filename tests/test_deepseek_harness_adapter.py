@@ -17,6 +17,19 @@ class HarnessTests(unittest.TestCase):
         self.host.start()
         self.addCleanup(self.host.stop)
 
+    def test_model_update_uses_proxy_and_restarts_only_after_profile_success(self):
+        adapter = DeepSeekHarnessDockerAdapter(".", ".", ".", ".", "nginx")
+        instance = {"public_id": "target"}
+        self.assertTrue(adapter.supports("batch_set_model_provider"))
+        with patch.object(adapter, "restart", return_value=(0, "")) as restart:
+            self.assertEqual(adapter.set_model_provider(instance, "gpustack", "gpustack/qwen")[0], 0)
+            self.defaults.assert_called_once_with(adapter, instance, "qwen")
+            restart.assert_called_once_with(instance)
+            restart.reset_mock()
+            self.defaults.return_value = (1, "profile failed")
+            self.assertEqual(adapter.set_model_provider(instance, "gpustack", "qwen"), (1, "profile failed"))
+            restart.assert_not_called()
+
     def test_image_sets_script_permissions_for_both_runtime_users(self):
         dockerfile = (Path(__file__).resolve().parents[1] / "templates/deepseek-harness/Dockerfile").read_text()
         for name in ("gateway", "start"):

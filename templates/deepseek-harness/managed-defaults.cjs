@@ -59,15 +59,24 @@ async function prepare() {
     }
     const provider = 'openclaw-manager';
     const model = process.env.HARNESS_MODEL_ID;
+    const requested = process.env.HARNESS_SET_DEFAULT === '1';
     const llm = config('llm-pi-ai');
     if (!llm.hasIn(['providers', provider])) {
       llm.setIn(['providers', provider], doc.createNode({
         displayName: 'Model Proxy', api: 'openai-completions', apiKeyEnv: ref,
         baseURL: process.env.HARNESS_MODEL_PROXY_URL, models: [{id: model}],
       }));
+    } else if (requested) {
+      const key = ['providers', provider, 'models'];
+      const models = llm.getIn(key, true);
+      if (!models) llm.setIn(key, doc.createNode([{id: model}]));
+      else if (!isSeq(models)) throw Error('Invalid managed model list');
+      else if (!models.items.some(item => isMap(item) && item.get('id') === model)) {
+        models.add(doc.createNode({id: model}));
+      }
     }
     const selection = config('agent-default-model');
-    if (!selection.has('provider') && !selection.has('model')) {
+    if (requested || (!selection.has('provider') && !selection.has('model'))) {
       selection.set('provider', provider);
       selection.set('model', model);
     }

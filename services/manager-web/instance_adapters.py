@@ -858,14 +858,32 @@ class DeepSeekHarnessDockerAdapter(OpenClawDockerAdapter):
         directory = Path(os.environ.get("MODEL_PROXY_TOKEN_DIR") or self.public_dir / "model-proxy-tokens")
         return directory / (user_id + ".token"), directory / (user_id + ".models")
 
-    def _prepare_defaults(self, instance):
-        # Use the same trusted shell config and short model ID as set_model_provider.sh.
-        code, model = self.run_command([
-            "bash", "-ec", 'source "$1"; printf "%s" "${MODEL_ID#${MODEL_PROVIDER_ID}/}"',
-            "bash", str(self.manager_dir / "config/model-providers.env"),
-        ])
-        if code or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}", model):
-            return 1, "Harness requires a valid MODEL_ID in config/model-providers.env"
+    def set_model_provider(self, instance, provider_id, model_id, base_url="", alias="", timeout=180):
+        if base_url:
+            return 1, "Harness uses the platform model proxy URL"
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", provider_id):
+            return 1, "Invalid model provider ID"
+        model = model_id.removeprefix(provider_id + "/")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model):
+            return 1, "Invalid Harness model ID"
+        code, output = self._prepare_defaults(instance, model)
+        if code:
+            return code, output
+        code, output = self.restart(instance)
+        if code:
+            return code, "Model configuration saved; Harness restart failed: " + output
+        return 0, "Harness default model updated: " + model
+
+    def _prepare_defaults(self, instance, selected_model=None):
+        model = selected_model
+        if model is None:
+            # Use the same trusted shell config and short model ID as set_model_provider.sh.
+            code, model = self.run_command([
+                "bash", "-ec", 'source "$1"; printf "%s" "${MODEL_ID#${MODEL_PROVIDER_ID}/}"',
+                "bash", str(self.manager_dir / "config/model-providers.env"),
+            ])
+            if code or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}", model):
+                return 1, "Harness requires a valid MODEL_ID in config/model-providers.env"
         url = os.environ.get("MODEL_PROXY_PUBLIC_BASE_URL") or "http://openclaw-model-proxy:8081/v1"
         token_file, models_file = self._proxy_files(instance)
         old_token = token_file.read_bytes() if token_file.exists() else None
@@ -885,6 +903,7 @@ class DeepSeekHarnessDockerAdapter(OpenClawDockerAdapter):
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000",
                 "--mount", f"type=bind,src={self.data_dir(instance) / 'state'},dst=/state",
                 "--env", "DSH_HOME=/state", "--env", "OPENCLAW_MANAGER_MODEL_PROXY_TOKEN",
+                "--env", "HARNESS_SET_DEFAULT=" + ("1" if selected_model else "0"),
                 "--env", "HARNESS_MODEL_ID=" + model, "--env", "HARNESS_MODEL_PROXY_URL=" + url,
                 "--entrypoint", "node", "openclaw-manager/deepseek-harness:" + self.VERSION,
                 "-e", script,

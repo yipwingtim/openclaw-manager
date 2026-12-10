@@ -40,5 +40,21 @@ test('first use, personal settings, and restored proxy credentials', () => {
     assert.equal(fs.readFileSync(profile, 'utf8'), personal);
     assert.deepEqual(yaml.parse(fs.readFileSync(credentials, 'utf8')).refs,
       {OPENCLAW_MANAGER_MODEL_PROXY_TOKEN: 'restored-token', PERSONAL: 'personal-test-key'});
+    env.HARNESS_SET_DEFAULT = '1';
+    env.HARNESS_MODEL_ID = 'replacement';
+    prepare();
+    prepare();
+    const updated = yaml.parse(fs.readFileSync(profile, 'utf8'));
+    const current = id => updated.find(entry => entry.id === id).config;
+    assert.equal(current('agent-default-model').model, 'replacement');
+    assert.equal(current('agent-default-model').provider, 'openclaw-manager');
+    const providers = current('llm-pi-ai').providers;
+    assert.deepEqual(providers['openclaw-manager'].models.map(m => m.id), ['test-model', 'replacement']);
+    assert.deepEqual(providers.personal, {apiKeyEnv: 'PERSONAL'});
+    assert.equal(yaml.parse(fs.readFileSync(credentials, 'utf8')).refs.PERSONAL, 'personal-test-key');
+    env.HARNESS_SET_DEFAULT = '0';
+    env.HARNESS_MODEL_ID = 'test-model';
+    prepare();
+    assert.deepEqual(yaml.parse(fs.readFileSync(profile, 'utf8')), updated);
   } finally { fs.rmSync(home, {recursive:true, force:true}); }
 });

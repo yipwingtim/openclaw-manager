@@ -16,7 +16,7 @@ def harness_access_path(instance_id):
 
 
 PRODUCT_CAPABILITIES = {
-    "deepseek-harness": frozenset({"create", "status", "logs", "start", "stop", "restart", "delete", "restore", "cleanup_failed", "access", "ingress_refresh"}),
+    "deepseek-harness": frozenset({"create", "status", "logs", "start", "stop", "restart", "delete", "restore", "cleanup_failed", "access", "ingress_refresh", "batch_set_model_provider"}),
     "openclaw": frozenset(
         {
             "status", "logs", "start", "stop", "restart", "create",

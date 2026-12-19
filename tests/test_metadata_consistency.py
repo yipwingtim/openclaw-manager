@@ -43,6 +43,16 @@ check_hermes_auth_bridge = CHECKER["check_hermes_auth_bridge"]
 
 
 class MetadataConsistencyTests(unittest.TestCase):
+    def test_egress_invalid_draft(self):
+        with TemporaryDirectory() as root:
+            db = Path(root) / "test.db"
+            with sqlite3.connect(db) as conn:
+                conn.executescript((ROOT_DIR / "db/schema.sql").read_text())
+                conn.execute("INSERT INTO auth_settings VALUES ('egress.preview.v1', '{}', 'now')")
+            reporter = CHECKER["Reporter"]()
+            CHECKER["load_db"](db, reporter)
+            self.assertIn("egress_draft_invalid", [issue.code for issue in reporter.issues])
+
     def setUp(self):
         self.instance_auth_token = patch.dict(
             os.environ, {"MANAGER_CONTROL_INSTANCE_AUTH_TOKEN": ""}

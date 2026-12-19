@@ -163,6 +163,13 @@ def hermes_jwks():
     return request_json("GET", "/internal/v1/hermes-auth/jwks.json")
 
 
+def admin_egress(actor_public_id, payload=None):
+    return request_json(
+        "POST" if payload is not None else "GET", "/internal/v1/admin/egress",
+        actor_public_id=actor_public_id, payload=payload,
+    )
+
+
 def list_admin_instances():
     return request_json("GET", "/internal/v1/admin/instances")["instances"]
 

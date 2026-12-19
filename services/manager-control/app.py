@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from flask import Flask, g, jsonify, request
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import egress_preview as egress
 import metadata_store
 from hermes_auth_bridge import BridgeStore, SigningKeys
 from product_capabilities import harness_access_path, HARNESS_VERSION, execution_action_capability, product_supports
@@ -1620,6 +1621,54 @@ def record_activity_snapshot():
             conn=conn,
         )
     return jsonify({"snapshot": snapshot})
+
+
+@app.get("/internal/v1/admin/egress")
+@app.post("/internal/v1/admin/egress")
+@require_services("manager-admin-web")
+def admin_egress():
+    with metadata_store.connect(DB_FILE) as conn:
+        actor = metadata_store.get_user_by_public_id(actor_public_id(), conn=conn)
+        if not actor or actor["status"] != "active" or actor["role"] != "admin":
+            return jsonify({"error": "需要有效管理员身份"}), 403
+        raw = metadata_store.get_setting(egress.KEY, conn=conn)
+        try:
+            data = egress.validate(json.loads(raw if raw is not None else json.dumps(egress.EMPTY)))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return jsonify({"error": "已存草稿校验失败，请检查元数据"}), 409
+        instances = [dict(row) for row in conn.execute(
+            "SELECT public_id, instance_name, product FROM instances "
+            "WHERE status IN ('active','stopped') ORDER BY instance_name, public_id"
+        ).fetchall()]
+        result = {"draft": data, "instances": instances}
+        if request.method == "GET":
+            return jsonify(result)
+        form = request.get_json(silent=True)
+        if not isinstance(form, dict) or not isinstance(form.get("action"), str):
+            return jsonify({"error": "草稿请求无效"}), 400
+        if form.get("revision") != str(data["revision"]):
+            return jsonify({"error": "草稿版本已变更，请刷新后重试"}), 409
+        action = form["action"]
+        if action in ("preview", "bind") and not any(
+            i["public_id"] == form.get("instance") for i in instances
+        ):
+            return jsonify({"error": "请选择有效实例"}), 400
+        try:
+            if action == "preview":
+                result["decision"] = egress.preview(data, form)
+                return jsonify(result)
+            egress.update(data, action, form)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except (TypeError, KeyError, AttributeError):
+            return jsonify({"error": "请检查字段和资源选择"}), 400
+        if not metadata_store.compare_and_set_setting(egress.KEY, raw, json.dumps(data), conn=conn):
+            return jsonify({"error": "草稿版本已变更，请刷新后重试"}), 409
+        metadata_store.record_operation(
+            action="egress.draft." + action, status="success", actor_user_id=actor["id"],
+            source_service=g.source_service, message=f"revision={data['revision']}", conn=conn,
+        )
+        return jsonify(result)
 
 
 @app.get("/internal/v1/admin/default-versions")

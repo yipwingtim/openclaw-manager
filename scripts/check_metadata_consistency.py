@@ -341,6 +341,17 @@ def load_db(path, reporter):
     with sqlite3.connect(str(path)) as conn:
         conn.row_factory = sqlite3.Row
         try:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='auth_settings'").fetchone():
+                row = conn.execute("SELECT value FROM auth_settings WHERE key='egress.preview.v1'").fetchone()
+                if row:
+                    sys.path.insert(0, str(MANAGER_DIR / "services" / "manager-control"))
+                    try:
+                        from egress_preview import validate
+                        validate(json.loads(row["value"]))
+                    except (TypeError, ValueError, KeyError, AttributeError):
+                        reporter.error("egress_draft_invalid", "invalid egress preview draft")
+                    finally:
+                        sys.path.pop(0)
             instance_columns = {
                 row[1] for row in conn.execute("PRAGMA table_info(instances)")
             }

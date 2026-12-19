@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}网络访问控制{% endblock %}
+{% block page_shell_class %}page-shell-wide{% endblock %}
+{% block content %}
+<style>
+.eg{display:grid;gap:1rem}.eg section{padding:1.2rem;min-width:0}.eg h1{font-size:1.55rem}.eg h2{font-size:1.07rem;margin:0 0 .85rem}.eg p,.eg small{color:var(--oc-muted)}.eg form,.eg .rowline{display:flex;align-items:end;gap:.7rem;flex-wrap:wrap}.eg label{display:grid;gap:.28rem;font-size:.86rem;flex:1 1 145px;min-width:0}.eg .wide{flex:2 1 230px}.eg .grant{display:block;flex:none}.eg details{border-top:1px solid var(--oc-line);padding:.7rem 0;overflow-wrap:anywhere}.eg summary{cursor:pointer}.eg details form{margin-top:.7rem}.eg .import{margin:1rem 0}.eg .decision{border-left:4px solid currentColor;padding:.8rem 1rem;margin-top:1rem;background:#f6f9fb}.eg .btn{white-space:nowrap}.eg fieldset{width:100%;display:flex;gap:1rem;flex-wrap:wrap}.eg legend{font-size:.86rem}.eg .surface{overflow-wrap:anywhere}
+</style>
+{% macro hidden(action, old='') %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="revision" value="{{ draft.revision }}">
+<input type="hidden" name="action" value="{{ action }}">
+{% if old %}<input type="hidden" name="old" value="{{ old }}">{% endif %}
+{% endmacro %}
+{% macro editor(kind, item=none) %}
+<form method="post">
+  {{ hidden(kind, item.name if item else '') }}
+  <label>名称<input class="form-control" required maxlength="64" name="name" value="{{ item.name if item else '' }}"></label>
+  {% if kind == 'zone' %}
+  <label>保护级别<select class="form-select" name="level">{% for k,v in [('P2','普通校内'),('P1','重点业务'),('P0','强制禁止')] %}<option value="{{ k }}" {{ 'selected' if item and item.level == k }}>{{ k }} · {{ v }}</option>{% endfor %}</select></label>
+  <label>匹配方式<select class="form-select" name="kind">{% for k,v in [('cidr','IP 或网段'),('domain','精确域名'),('suffix','域名及子域')] %}<option value="{{ k }}" {{ 'selected' if item and item.kind == k }}>{{ v }}</option>{% endfor %}</select></label>
+  <label class="wide">地址范围<input class="form-control" required name="value" placeholder="10.20.0.0/16 或 example.edu.cn" value="{{ item.value if item else '' }}"></label>
+  {% else %}
+  <label class="wide">服务域名<input class="form-control" required name="host" placeholder="library.example.edu.cn" value="{{ item.host if item else '' }}"></label>
+  <label>端口<select class="form-select" name="port"><option>443</option><option {{ 'selected' if item and item.port == '80' }}>80</option></select></label>
+  <label class="wide">限定 IP 或网段<input class="form-control" required name="cidr" placeholder="10.20.0.8" value="{{ item.cidr if item else '' }}"></label>
+  {% endif %}
+  <button class="btn btn-primary">{{ '保存修改' if item else '添加到草稿' }}</button>
+</form>
+{% if item %}<form method="post">{{ hidden('remove_' + kind, item.name) }}<button class="btn btn-sm btn-outline-danger">移除「{{ item.name }}」</button></form>{% endif %}
+{% endmacro %}
+<div class="eg">
+<header><div class="rowline"><h1>网络访问控制</h1><span class="badge-status badge-neutral">草稿 v{{ draft.revision }} · 未下发</span></div>
+<p>仅模拟出站访问，不改变运行中的网络权限。未登记的校园公网地址可能被视为普通公网。</p>
+{% if request.args.get('saved') %}<div role="status" class="alert alert-success">草稿已保存，未下发网络规则。</div>{% endif %}</header>
+<section class="surface">
+<h2>实例策略与访问模拟</h2>
+{% if instances %}
+<form method="get"><label class="wide">选择实例<select class="form-select" name="instance" required><option value="">请选择运行中或已停止的实例</option>
+{% for i in instances %}<option value="{{ i.public_id }}" {{ 'selected' if i.public_id == selected }}>{{ i.instance_name }} · {{ i.product }} · {{ i.public_id[:8] }}</option>{% endfor %}</select></label>
+<button class="btn btn-oc-outline">查看草稿</button></form>
+{% if selected and selected in instances|map(attribute='public_id')|list %}
+{% set binding = draft.bindings.get(selected) %}
+<form class="import" method="post">{{ hidden('bind') }}<input type="hidden" name="instance" value="{{ selected }}">
+<label>访问模式<select class="form-select" name="mode"><option value="strict">严格白名单</option><option value="standard" {{ 'selected' if binding and binding.mode == 'standard' }}>重点保护 · 放行未分类公网 Web</option></select></label>
+{% if not binding %}<small>尚未绑定。保存后才能模拟业务授权。</small>{% endif %}
+<fieldset><legend>授权资源（共享实例的全部成员）</legend>
+{% for r in draft.resources %}<label class="grant"><input type="checkbox" name="grants" value="{{ r.name }}" {{ 'checked' if binding and r.name in binding.grants }}> {{ r.name }} · {{ r.host }}:{{ r.port }}</label>{% else %}<small>尚无资源，可在下方添加。</small>{% endfor %}</fieldset>
+<button class="btn btn-primary">保存实例草稿</button></form>
+<hr>
+<p>手动输入全部解析地址，以英文逗号分隔。不会查询 DNS 或发起连接。请先保存上方修改。</p>
+<form method="post">{{ hidden('preview') }}<input type="hidden" name="instance" value="{{ selected }}">
+<label class="wide">目标域名<input class="form-control" name="host" required value="{{ decision.host if decision else '' }}"></label>
+<label>端口<select class="form-select" name="port"><option>443</option><option {{ 'selected' if decision and decision.port == '80' }}>80</option></select></label>
+<label class="wide">解析 IP<input class="form-control" name="addresses" required value="{{ decision.addresses if decision else '' }}"></label>
+<button class="btn btn-primary">模拟判定</button></form>
+{% if decision %}<div role="status" class="decision {{ 'text-success' if decision.allowed else 'text-danger' }}"><strong>模拟{{ '允许' if decision.allowed else '拒绝' }}</strong> · {{ decision.reason }}<br>命中区域：{{ decision.zones|join('、') or '无自定义区域' }}</div>{% endif %}
+{% endif %}
+{% else %}<p>暂无可模拟的实例。可先维护下方网络区域和资源目录。</p>{% endif %}
+</section>
+{% if draft.bindings %}
+<section class="surface"><h2>已配置实例 · {{ draft.bindings|length }}</h2>
+{% for uid,b in draft.bindings.items() %}
+{% set instance = instances|selectattr('public_id','equalto',uid)|first %}
+<details><summary>{{ instance.instance_name if instance else '已删除或不可用实例' }} · {{ uid[:8] }} · {{ '重点保护' if b.mode == 'standard' else '严格白名单' }} · {{ b.grants|length }} 项授权</summary>
+<p>{{ b.grants|join('、') or '无授权资源' }}</p>
+<form method="post">{{ hidden('unbind') }}<input type="hidden" name="instance" value="{{ uid }}"><button class="btn btn-sm btn-outline-danger">解除实例草稿绑定</button></form></details>
+{% endfor %}</section>
+{% endif %}
+<section class="surface"><h2>网络区域 · {{ draft.zones|length }}</h2>
+<p>P0 始终拒绝。P1、P2 和非公网地址需单独授权。重叠时以更严格的规则为准。</p>
+{{ editor('zone') }}
+<form class="import" method="post" enctype="multipart/form-data">{{ hidden('import') }}
+<label class="wide">追加区域 · UTF-8 CSV，最多 200 条<input class="form-control" type="file" name="csv" accept=".csv" required>
+<small>表头 name,level,kind,value · 类型 cidr / domain / suffix</small></label>
+<button class="btn btn-oc-outline">校验并导入</button></form>
+{% for z in draft.zones %}<details><summary>{{ z.level }} · {{ z.name }}　{{ z.value }} · {{ {'cidr':'IP 或网段','domain':'精确域名','suffix':'域名及子域'}[z.kind] }}</summary>{{ editor('zone',z) }}</details>{% endfor %}
+</section>
+<section class="surface"><h2>资源目录 · {{ draft.resources|length }}</h2><p>只授权精确域名、端口和限定地址同时匹配的服务。编辑已绑定资源前请先解除授权。</p>
+{{ editor('resource') }}
+{% for r in draft.resources %}<details><summary>{{ r.name }}　{{ r.host }}:{{ r.port }} · {{ r.cidr }}</summary>{{ editor('resource',r) }}</details>{% endfor %}
+</section></div>
+{% endblock %}

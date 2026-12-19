@@ -127,6 +127,42 @@ class ManagerControlApiTests(unittest.TestCase):
         self.env.stop()
         self.temp_dir.cleanup()
 
+    def test_egress_permissions_conflicts_and_offline_preview(self):
+        store = self.control.metadata_store
+        headers = {"Authorization": "Bearer admin-token", "X-Actor-User-Public-Id": self.user["public_id"]}
+        def call(payload=None):
+            with patch.object(self.control.request, "headers", headers), patch.object(
+                self.control.request, "method", "GET" if payload is None else "POST", create=True
+            ), patch.object(self.control.request, "get_json", return_value=payload):
+                response, status = response_parts(self.control.admin_egress())
+                return response.get_json(), status
+
+        self.assertEqual(call()[1], 403)
+        store.set_user_role(self.user["id"], "admin", db_file=self.db_file)
+        headers["Authorization"] = "Bearer user-token"
+        self.assertEqual(call()[1], 403)
+        headers["Authorization"] = "Bearer admin-token"
+        instance = store.create_instance(owner_public_id=self.user["public_id"], legacy_user_id="evo-a",
+            product="evoscientist", instance_name="Evo", runtime_identifier="runtime-evo",
+            status="active", db_file=self.db_file)
+        self.assertEqual(call()[0]["draft"]["revision"], 0)
+        bad = dict(action="import", revision="0", csv="name,level,kind,value\na,P2,cidr,10.1.1.1\nb,P1,cidr,invalid")
+        self.assertEqual(call(bad)[1], 400)
+        self.assertEqual(call()[0]["draft"]["zones"], [])
+        form = dict(action="bind", revision="0", instance="missing", mode="standard", grants=[])
+        self.assertEqual(call(form)[1], 400)
+        form["instance"] = instance["public_id"]
+        self.assertEqual(call(form)[1], 200)
+        self.assertEqual(call(form)[1], 409)
+        result, status = call(dict(action="preview", revision="1", instance=form["instance"],
+                                   host="example.org", port="443", addresses="8.8.8.8"))
+        self.assertEqual(status, 200)
+        self.assertTrue(result["decision"]["allowed"])
+        self.assertEqual(call()[0]["draft"]["revision"], 1)
+        with store.connect(self.db_file) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM operation_records WHERE action='egress.draft.bind'").fetchone()[0], 1)
+            self.assertFalse(store.compare_and_set_setting("egress.preview.v1", "stale", "bad", conn=conn))
+
     def test_health_reports_schema_readiness_without_authentication(self):
         response, status = response_parts(self.control.health())
 

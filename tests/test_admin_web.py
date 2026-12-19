@@ -182,6 +182,27 @@ class AdminWebTests(unittest.TestCase):
     def setUpClass(cls):
         cls.admin = load_admin_app()
 
+    def test_egress_admin_and_csv_forwarding(self):
+        actor = {"public_id": "admin-1", "role": "admin"}
+        with patch.object(self.admin.web_common, "actor", return_value={"role": "user"}):
+            self.assertEqual(self.admin.egress_page()[1], 403)
+        with patch.object(self.admin.web_common, "actor", return_value=actor), patch.object(
+            self.admin.control_client, "admin_egress", create=True, return_value={"instances": []}
+        ) as client, patch.object(self.admin.request, "method", "GET", create=True):
+            self.assertEqual(self.admin.egress_page()[0], "admin_egress.html")
+            client.assert_called_once_with("admin-1", None)
+            self.admin.request.method = "POST"
+            form = types.SimpleNamespace(to_dict=lambda: dict(action="import", revision="2", csrf_token="secret"))
+            with patch.object(self.admin.request, "form", form), patch.object(
+                self.admin.request, "files", {"csv": io.BytesIO(b"\xef\xbb\xbfname,level,kind,value")}
+            ):
+                self.admin.egress_page()
+                client.assert_called_with("admin-1", dict(action="import", revision="2", csv="name,level,kind,value"))
+            with patch.object(self.admin.request, "form", form), patch.object(
+                self.admin.request, "files", {"csv": io.BytesIO(b"\xff")}
+            ):
+                self.assertEqual(self.admin.egress_page()[1], 400)
+
     def test_admin_metadata_renders_empty_summary_when_control_fails(self):
         actor = {"public_id": "admin-1", "username": "admin", "role": "admin"}
         with patch.object(self.admin.web_common, "actor", return_value=actor), patch.object(

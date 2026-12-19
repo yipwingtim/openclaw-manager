@@ -429,6 +429,20 @@ def get_setting(key, default=None, *, db_file=None, conn=None):
         return row["value"] if row is not None else default
 
 
+def compare_and_set_setting(key, previous, value, *, conn):
+    if previous is None:
+        cursor = conn.execute(
+            "INSERT INTO auth_settings (key, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO NOTHING", (key, value, utc_now()),
+        )
+    else:
+        cursor = conn.execute(
+            "UPDATE auth_settings SET value = ?, updated_at = ? WHERE key = ? AND value = ?",
+            (value, utc_now(), key, previous),
+        )
+    return cursor.rowcount == 1
+
+
 def set_setting(key, value, *, db_file=None, conn=None):
     owns_conn = conn is None
     context = connect(db_file) if owns_conn else nullcontext(conn)

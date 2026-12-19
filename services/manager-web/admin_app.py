@@ -473,6 +473,35 @@ def auth_provider_page():
     return render_template("admin_auth_provider.html", health=health)
 
 
+@app.get("/admin/egress")
+@app.post("/admin/egress")
+def egress_page():
+    current = web_common.actor()
+    if not current or current["role"] != "admin":
+        return render_template("error.html", message="Forbidden"), 403
+    payload = None
+    try:
+        if request.method == "POST":
+            payload = request.form.to_dict()
+            payload.pop("csrf_token", None)
+            if payload.get("action") == "import":
+                uploaded = request.files.get("csv")
+                if not uploaded:
+                    return render_template("error.html", message="请选择 CSV 文件"), 400
+                payload["csv"] = uploaded.read().decode("utf-8-sig")
+            if payload.get("action") == "bind":
+                payload["grants"] = request.form.getlist("grants")
+        result = control_client.admin_egress(current["public_id"], payload)
+    except UnicodeDecodeError:
+        return render_template("error.html", message="CSV 文件须为 UTF-8 编码"), 400
+    except control_client.ControlError as exc:
+        return render_template("error.html", message=str(exc)), exc.status
+    if payload and payload["action"] != "preview":
+        return redirect(url_for("egress_page", saved=1, instance=payload.get("instance", "")))
+    selected = (payload or request.args).get("instance", "")
+    return render_template("admin_egress.html", selected=selected, **result)
+
+
 @app.get("/admin/configuration")
 def configuration_page():
     current = web_common.actor()

@@ -14,6 +14,7 @@
 {% macro editor(kind, item=none) %}
 <form method="post">
   {{ hidden(kind, item.name if item else '') }}
+  {% if item and kind == 'zone' %}<input type="hidden" name="old_value" value="{{ item.value }}">{% endif %}
   <label>名称<input class="form-control" required maxlength="64" name="name" value="{{ item.name if item else '' }}"></label>
   {% if kind == 'zone' %}
   <label>保护级别<select class="form-select" name="level">{% for k,v in [('P2','普通校内'),('P1','重点业务'),('P0','强制禁止')] %}<option value="{{ k }}" {{ 'selected' if item and item.level == k }}>{{ k }} · {{ v }}</option>{% endfor %}</select></label>
@@ -26,12 +27,23 @@
   {% endif %}
   <button class="btn btn-primary">{{ '保存修改' if item else '添加到草稿' }}</button>
 </form>
-{% if item %}<form method="post">{{ hidden('remove_' + kind, item.name) }}<button class="btn btn-sm btn-outline-danger">移除「{{ item.name }}」</button></form>{% endif %}
+{% if item %}<form method="post">{{ hidden('remove_' + kind, item.name) }}{% if kind == 'zone' %}<input type="hidden" name="old_value" value="{{ item.value }}">{% endif %}<button class="btn btn-sm btn-outline-danger">移除「{{ item.name }}」</button></form>{% endif %}
 {% endmacro %}
 <div class="eg">
-<header><div class="rowline"><h1>网络访问控制</h1><span class="badge-status badge-neutral">草稿 v{{ draft.revision }} · 未下发</span></div>
-<p>仅模拟出站访问，不改变运行中的网络权限。未登记的校园公网地址可能被视为普通公网。</p>
-{% if request.args.get('saved') %}<div role="status" class="alert alert-success">草稿已保存，未下发网络规则。</div>{% endif %}</header>
+<header><div class="rowline"><h1>网络访问控制</h1><span class="badge-status badge-neutral">草稿 v{{ draft.revision }}</span></div>
+<p>每次保存都会更新草稿版本，不改变网络权限。仅发布 P0 IPv4 网段；域名、实例授权和其他级别只用于模拟。</p>
+{% if request.args.get('saved') == 'published' %}<div role="status">已提交发布，请刷新查看节点核验结果。</div>
+{% elif request.args.get('saved') %}<div role="status">草稿已保存，未下发网络规则。</div>{% endif %}</header>
+<section class="surface"><h2>平台 P0 出站限制 · {{ enforcement }}</h2>
+{% if published %}<p>已发布 v{{ published.revision }}：{{ published.deny|join('、') }}</p>{% endif %}
+{% if blocked %}<p>暂不能发布：{{ blocked }}</p>
+{% elif candidate and (not published or published.revision < draft.revision) %}
+<p>拟禁止：{{ candidate.deny|join('、') }}</p>
+<form method="post">{{ hidden('publish') }}
+<label class="grant"><input type="checkbox" required name="confirm" value="yes"> 确认替换全部已发布网段，移出的网段将解除本策略限制</label>
+<button class="btn btn-danger">发布 P0 v{{ draft.revision }}</button></form>
+{% endif %}
+<small>仅限专用租户地址池发起的 IPv4 直连。节点回读规则后显示核验版本，超过两分钟未回报则状态未知。</small></section>
 <section class="surface">
 <h2>实例策略与访问模拟</h2>
 {% if instances %}
@@ -67,7 +79,7 @@
 {% endfor %}</section>
 {% endif %}
 <section class="surface"><h2>网络区域 · {{ draft.zones|length }}</h2>
-<p>P0 始终拒绝。P1、P2 和非公网地址需单独授权。重叠时以更严格的规则为准。</p>
+<p>同名同级区域可逐条添加多个网段。模拟时 P0 始终拒绝。P1、P2 和非公网地址需单独授权。重叠时以更严格的规则为准。</p>
 {{ editor('zone') }}
 <form class="import" method="post" enctype="multipart/form-data">{{ hidden('import') }}
 <label class="wide">追加区域 · UTF-8 CSV，最多 200 条<input class="form-control" type="file" name="csv" accept=".csv" required>

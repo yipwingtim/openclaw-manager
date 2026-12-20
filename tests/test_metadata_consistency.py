@@ -49,8 +49,12 @@ class MetadataConsistencyTests(unittest.TestCase):
             with sqlite3.connect(db) as conn:
                 conn.executescript((ROOT_DIR / "db/schema.sql").read_text())
                 conn.execute("INSERT INTO auth_settings VALUES ('egress.preview.v1', '{}', 'now')")
+                conn.execute("INSERT INTO auth_settings VALUES ('egress.p0.v1', '{}', 'now')")
+                conn.execute("INSERT INTO auth_settings VALUES ('egress.p0.report.v1', '{}', 'now')")
             reporter = CHECKER["Reporter"]()
             CHECKER["load_db"](db, reporter)
+            self.assertIn("egress_publication_invalid", [issue.code for issue in reporter.issues])
+            self.assertIn("egress_report_invalid", [issue.code for issue in reporter.issues])
             self.assertIn("egress_draft_invalid", [issue.code for issue in reporter.issues])
 
     def setUp(self):

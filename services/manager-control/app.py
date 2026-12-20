@@ -1631,6 +1631,8 @@ def admin_egress():
         actor = metadata_store.get_user_by_public_id(actor_public_id(), conn=conn)
         if not actor or actor["status"] != "active" or actor["role"] != "admin":
             return jsonify({"error": "需要有效管理员身份"}), 403
+        if request.method == "POST":
+            metadata_store.begin_write(conn)
         raw = metadata_store.get_setting(egress.KEY, conn=conn)
         try:
             data = egress.validate(json.loads(raw if raw is not None else json.dumps(egress.EMPTY)))
@@ -1640,7 +1642,19 @@ def admin_egress():
             "SELECT public_id, instance_name, product FROM instances "
             "WHERE status IN ('active','stopped') ORDER BY instance_name, public_id"
         ).fetchall()]
-        result = {"draft": data, "instances": instances}
+        previous = metadata_store.get_setting(egress.PUBLISHED, conn=conn)
+        reported = metadata_store.get_setting(egress.REPORT, conn=conn)
+        try:
+            published = egress.validate_policy(json.loads(previous)) if previous is not None else None
+            report = egress.validate_report(json.loads(reported)) if reported is not None else None
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return jsonify({"error": "发布记录或节点回报无效"}), 409
+        result = dict(draft=data, instances=instances, published=published,
+                      enforcement=egress.status(published, report))
+        try:
+            result["candidate"] = egress.snapshot(data)
+        except ValueError as exc:
+            result["blocked"] = str(exc)
         if request.method == "GET":
             return jsonify(result)
         form = request.get_json(silent=True)
@@ -1657,6 +1671,18 @@ def admin_egress():
             if action == "preview":
                 result["decision"] = egress.preview(data, form)
                 return jsonify(result)
+            if action == "publish":
+                if form.get("confirm") != "yes" or "blocked" in result:
+                    raise ValueError(result.get("blocked", "请确认发布范围"))
+                if published and published["revision"] >= data["revision"]:
+                    return jsonify({"error": "该版本已发布，请刷新"}), 409
+                if not metadata_store.compare_and_set_setting(
+                        egress.PUBLISHED, previous, json.dumps(result["candidate"]), conn=conn):
+                    return jsonify({"error": "发布冲突，请刷新"}), 409
+                metadata_store.record_operation(
+                    action="egress.publish", status="success", actor_user_id=actor["id"],
+                    source_service=g.source_service, message=f"revision={data['revision']}", conn=conn)
+                return jsonify({"published": result["candidate"]})
             egress.update(data, action, form)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400

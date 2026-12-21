@@ -497,7 +497,7 @@ def egress_page():
     except control_client.ControlError as exc:
         return render_template("error.html", message=str(exc)), exc.status
     if payload and payload["action"] != "preview":
-        return redirect(url_for("egress_page", saved=1, instance=payload.get("instance", "")))
+        return redirect(url_for("egress_page", saved="published" if payload["action"] == "publish" else 1, instance=payload.get("instance", "")))
     selected = (payload or request.args).get("instance", "")
     return render_template("admin_egress.html", selected=selected, **result)
 

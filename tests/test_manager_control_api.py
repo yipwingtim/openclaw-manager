@@ -159,6 +159,18 @@ class ManagerControlApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(result["decision"]["allowed"])
         self.assertEqual(call()[0]["draft"]["revision"], 1)
+        with patch.dict("os.environ", OPENCLAW_TENANT_SUBNET_POOL="172.20.0.0/16",
+                        OPENCLAW_EGRESS_REQUIRED_CIDRS="192.168.1.1"):
+            zone = dict(action="zone", revision="1", name="test", level="P0", kind="cidr", value="10.0.0.0/24")
+            self.assertEqual(call(zone)[1], 200)
+            publish = dict(action="publish", revision="2")
+            self.assertEqual(call(publish)[1], 400)
+            publish["confirm"] = "yes"
+            self.assertEqual(call(publish)[1], 200)
+            self.assertEqual(call(publish)[1], 409)
+            self.assertEqual(call(dict(zone, revision="2", value="192.168.1.0/24"))[1], 200)
+            self.assertEqual(call(dict(publish, revision="3"))[1], 400)
+            self.assertEqual(call()[0]["published"]["deny"], ["10.0.0.0/24"])
         with store.connect(self.db_file) as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM operation_records WHERE action='egress.draft.bind'").fetchone()[0], 1)
             self.assertFalse(store.compare_and_set_setting("egress.preview.v1", "stale", "bad", conn=conn))

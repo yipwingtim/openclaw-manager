@@ -3,6 +3,8 @@ import csv
 import io
 import ipaddress
 import re
+import os
+import time
 
 KEY = "egress.preview.v1"
 HEADER = ["name", "level", "kind", "value"]
@@ -83,21 +85,23 @@ def validate(data):
         rows = data[key]
         if not isinstance(rows, list) or len(rows) > 1000:
             raise ValueError("每个目录最多 1000 条")
-        names, values = set(), set()
+        names, values = {}, set()
         for row in rows:
             if not isinstance(row, dict) or not all(isinstance(v, str) for v in row.values()) or convert(**row) != row:
                 raise ValueError("草稿条目无效")
             ident = (row["kind"], row["value"]) if key == "zones" else (row["host"], row["port"], row["cidr"])
-            if row["name"] in names or ident in values:
+            group = (row.get("kind"), row.get("level"))
+            if ident in values or (row["name"] in names and (
+                    group[0] != "cidr" or names[row["name"]] != group)):
                 raise ValueError("名称或目标重复：" + row["name"])
-            names.add(row["name"])
+            names[row["name"]] = group
             values.add(ident)
     for binding in data["bindings"].values():
         if (not isinstance(binding, dict) or set(binding) != {"mode", "grants"}
                 or binding["mode"] not in ("standard", "strict")
                 or not isinstance(binding["grants"], list)
                 or not all(isinstance(g, str) for g in binding["grants"])
-                or not set(binding["grants"]) <= names):
+                or not set(binding["grants"]) <= names.keys()):
             raise ValueError("实例策略或资源引用无效")
     return data
 
@@ -137,10 +141,11 @@ def update(data, action, form):
         if old:
             if kind == "resource" and any(old in b["grants"] for b in data["bindings"].values()):
                 raise ValueError("该资源已绑定，请先解除授权")
-            found = next((r for r in rows if r["name"] == old), None)
-            if not found:
-                raise ValueError("条目不存在")
-            rows.remove(found)
+            found = [r for r in rows if r["name"] == old and (
+                "old_value" not in form or r.get("value") == form["old_value"])]
+            if len(found) != 1:
+                raise ValueError("条目不存在或不唯一，请刷新")
+            rows.remove(found[0])
         if action == "zone":
             rows.append(zone(form["name"], form["level"], form["kind"], form["value"]))
         elif action == "resource":
@@ -181,3 +186,71 @@ def preview(data, form):
     if binding["mode"] == "strict":
         return result(False, "严格白名单模式未授权")
     return result(True, "重点保护模式：未命中已登记区域，按公网 Web 处理")
+
+
+PUBLISHED = "egress.p0.v1"
+REPORT = "egress.p0.report.v1"
+
+
+def scope():
+    pool = os.getenv("OPENCLAW_TENANT_SUBNET_POOL", "").strip()
+    deps = os.getenv("OPENCLAW_EGRESS_REQUIRED_CIDRS", "").strip()
+    if not pool or not deps:
+        raise ValueError("请先配置专用租户地址池和必要依赖 OPENCLAW_EGRESS_REQUIRED_CIDRS")
+    return str(network(pool)), sorted({str(network(v)) for v in deps.split(",")})
+
+
+def validate_policy(policy):
+    if (not isinstance(policy, dict) or set(policy) != {"revision", "pool", "required", "deny"}
+            or type(policy["revision"]) is not int or policy["revision"] < 1):
+        raise ValueError("P0 发布版本无效")
+    for key in ("required", "deny"):
+        rows = policy[key]
+        if (not isinstance(rows, list) or not 1 <= len(rows) <= 1000
+                or not all(isinstance(v, str) for v in rows) or rows != sorted(set(rows))):
+            raise ValueError("请指定 1–1000 个不重复的 IPv4 网段")
+    def ipv4(v):
+        net = network(v)
+        if net.version != 4 or not net.prefixlen or str(net) != v:
+            raise ValueError("仅支持明确的 IPv4 网段，不支持默认路由")
+        return net
+    pool = ipv4(policy["pool"])
+    if pool.prefixlen > 30 or not any(pool.subnet_of(network(n)) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+        raise ValueError("租户地址池必须是专用私网网段")
+    protected = [pool] + list(map(ipv4, policy["required"]))
+    for net in map(ipv4, policy["deny"]):
+        if any(net.overlaps(dep) for dep in protected):
+            raise ValueError(f"{net} 与租户地址池或必要依赖冲突")
+    return policy
+
+
+def snapshot(data):
+    pool, required = scope()
+    zones = [z for z in data["zones"] if z["level"] == "P0"]
+    if any(z["kind"] != "cidr" for z in zones):
+        raise ValueError("P0 包含域名，本期只能发布 IPv4 网段")
+    return validate_policy(dict(revision=data["revision"], pool=pool, required=required,
+                                deny=sorted(z["value"] for z in zones)))
+
+
+def validate_report(report):
+    if (not isinstance(report, dict) or set(report) != {"revision", "checked", "ok"}
+            or type(report["revision"]) is not int or report["revision"] < 1
+            or type(report["checked"]) is not int or report["checked"] < 1
+            or type(report["ok"]) is not bool):
+        raise ValueError("节点回报无效")
+    return report
+
+
+def status(policy, report):
+    if not policy:
+        return "未发布"
+    if not report:
+        return "待节点核验"
+    if not 0 <= time.time() - report["checked"] <= 120:
+        return "回报过期，生效状态未知"
+    if not report["ok"]:
+        return "节点核验失败，检查节点日志"
+    if report["revision"] != policy["revision"]:
+        return f"待节点核验（上次核验 v{report['revision']}）"
+    return f"节点规则已核验 v{report['revision']}"
